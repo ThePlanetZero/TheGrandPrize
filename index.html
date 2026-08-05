@@ -207,7 +207,7 @@
     <div class="row">
       <button class="primary" id="playBtn">▶ Preview</button>
       <button id="stopBtn">■ Stop</button>
-      <button class="rec" id="recBtn">● Record tab → Download</button>
+      <button class="rec" id="recBtn">⬇ Generate MP3</button>
     </div>
 
     <div class="status" id="status"></div>
@@ -634,44 +634,102 @@ let mediaRecorder = null;
 let recordedChunks = [];
 let recStream = null;
 
-document.getElementById('recBtn').addEventListener('click', async () => {
-  const btn = document.getElementById('recBtn');
-  if (!mediaRecorder || mediaRecorder.state === 'inactive'){
-    try{
-      recStream = await navigator.mediaDevices.getDisplayMedia({ video:true, audio:true });
-      const audioTracks = recStream.getAudioTracks();
-      if (!audioTracks.length){
-        setStatus('No audio track captured — make sure "Share tab audio" was checked.', 'err');
-        recStream.getTracks().forEach(t=>t.stop());
+document.getElementById("recBtn").addEventListener("click", async () => {
+    const text = document.getElementById("dialogue").value.trim();
+    if (!text){
+        setStatus("Type a line first.","err");
         return;
-      }
-      recordedChunks = [];
-      mediaRecorder = new MediaRecorder(recStream, { mimeType: 'audio/webm' });
-      mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
-      mediaRecorder.onstop = () => {
-        const blob = new Blob(recordedChunks, { type:'audio/webm' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        const c = CHARACTERS.find(x => x.id === currentId);
-        a.download = `${c.name.replace(/\s+/g,'_')}_line.webm`;
-        a.click();
-        setStatus('Downloaded recording.', 'ok');
-        recStream.getTracks().forEach(t=>t.stop());
-      };
-      mediaRecorder.start();
-      btn.classList.add('active');
-      btn.textContent = '■ Stop & Download';
-      setStatus('Recording tab audio — hit Preview now, then Stop when done.');
-    }catch(err){
-      setStatus('Could not start tab capture: ' + err.message, 'err');
     }
-  } else {
-    mediaRecorder.stop();
-    btn.classList.remove('active');
-    btn.textContent = '● Record tab → Download';
-  }
+    try{
+        setStatus("Choose THIS TAB and enable 'Share tab audio'...");
+        recStream = await navigator.mediaDevices.getDisplayMedia({
+            video:true,
+            audio:true
+        });
+        if(recStream.getAudioTracks().length === 0){
+            setStatus("You didn't share tab audio.","err");
+            recStream.getTracks().forEach(t=>t.stop());
+            return;
+        }
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(recStream,{
+            mimeType:"audio/webm"
+        });
+        mediaRecorder.ondataavailable = e=>{
+            if(e.data.size)
+                recordedChunks.push(e.data);
+        };
+        mediaRecorder.onstop = convertRecordingToMp3;
+        mediaRecorder.start();
+        speechSynthesis.cancel();
+        const st = state[currentId];
+        const utter = new SpeechSynthesisUtterance(text);
+        const v = voices.find(v=>v.name===st.voiceName);
+        if(v) utter.voice = v;
+        utter.rate = st.rate;
+        utter.pitch = st.pitch;
+        utter.volume = st.volume;
+        utter.onstart = ()=>{
+            setStatus("Recording...");
+        };
+        utter.onend = ()=>{
+            mediaRecorder.stop();
+            recStream.getTracks().forEach(t=>t.stop());
+        };
+        utter.onerror = ()=>{
+            mediaRecorder.stop();
+            setStatus("Playback failed.","err");
+        };
+        speechSynthesis.speak(utter);
+    }
+    catch(err){
+        setStatus(err.message,"err");
+    }
 });
+
+async function convertRecordingToMp3(){
+    setStatus("Encoding MP3...");
+    const blob = new Blob(recordedChunks,{
+        type:"audio/webm"
+    });
+    const audioContext = new AudioContext();
+    const arrayBuffer = await blob.arrayBuffer();
+    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+    const samples = audioBuffer.getChannelData(0);
+    const sampleRate = audioBuffer.sampleRate;
+    const mp3encoder = new lamejs.Mp3Encoder(
+        1,
+        sampleRate,
+        128
+    );
+    const blockSize = 1152;
+    let mp3Data = [];
+    for(let i=0;i<samples.length;i+=blockSize){
+        const slice = samples.subarray(i,i+blockSize);
+        const pcm = new Int16Array(slice.length);
+        for(let j=0;j<slice.length;j++){
+            let s = Math.max(-1,Math.min(1,slice[j]));
+            pcm[j] = s < 0 ? s*32768 : s*32767;
+        }
+        const buf = mp3encoder.encodeBuffer(pcm);
+        if(buf.length)
+            mp3Data.push(new Int8Array(buf));
+    }
+    const end = mp3encoder.flush();
+    if(end.length)
+        mp3Data.push(new Int8Array(end));
+    const mp3Blob = new Blob(mp3Data,{
+        type:"audio/mp3"
+    });
+    const url = URL.createObjectURL(mp3Blob);
+    const a = document.createElement("a");
+    const c = CHARACTERS.find(x=>x.id===currentId);
+    a.href = url;
+    a.download = `${c.name.replace(/\s+/g,"_")}.mp3`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus("MP3 downloaded.","ok");
+}  
 
 /* ---------------- CLASSIC SAM ENGINE ---------------- */
 function setSamStatus(msg, type=''){
