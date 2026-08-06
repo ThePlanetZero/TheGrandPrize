@@ -644,10 +644,7 @@ document.getElementById("recBtn").addEventListener("click", async () => {
         setStatus("Choose THIS TAB and enable 'Share tab audio'...");
         recStream = await navigator.mediaDevices.getDisplayMedia({
             video:true,
-            audio:true,
-
-            preferCurrentTab: true,
-            selfBrowserSurface: "include",
+            audio:true
         });
       console.log(recStream);
       console.log(recStream.getAudioTracks());
