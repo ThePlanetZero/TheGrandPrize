@@ -646,15 +646,16 @@ document.getElementById("recBtn").addEventListener("click", async () => {
             video:true,
             audio:true
         });
+      console.log(recStream);
+      console.log(recStream.getAudioTracks());
+      console.log(recStream.getVideoTracks());
         if(recStream.getAudioTracks().length === 0){
             setStatus("You didn't share tab audio.","err");
             recStream.getTracks().forEach(t=>t.stop());
             return;
         }
         recordedChunks = [];
-        mediaRecorder = new MediaRecorder(recStream,{
-            mimeType:"audio/webm"
-        });
+        mediaRecorder = new MediaRecorder(recStream);
         mediaRecorder.ondataavailable = e=>{
             if(e.data.size)
                 recordedChunks.push(e.data);
